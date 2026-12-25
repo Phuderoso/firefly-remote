@@ -99,3 +99,16 @@ export function canonicalEnvelopeJson(env: {
 export function utcDayString(nowMs = Date.now()): string {
   return new Date(nowMs).toISOString().slice(0, 10);
 }
+
+/** HMAC-SHA256 with an arbitrary UTF-8 secret string (not necessarily hex). */
+export async function hmacSha256Utf8Hex(secret: string, message: string): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    enc.encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const sig = await crypto.subtle.sign("HMAC", key, enc.encode(message));
+  return bytesToHex(new Uint8Array(sig));
+}

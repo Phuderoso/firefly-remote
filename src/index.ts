@@ -15,7 +15,7 @@ import {
 } from "./crypto";
 import { verifyInboundLoginEmail } from "./email-auth";
 import { MCP_TOOLS, TOOL_ALIASES } from "./mcp-tools";
-import { renderAccountPage, renderConsentPage, renderLoginPage } from "./account-ui";
+import { renderAccountPage, renderConsentPage, renderLoginPage, STYLESHEET } from "./account-ui";
 
 export { GlobalCoordinatorDO, AccountDO };
 
@@ -44,9 +44,14 @@ function jsonResp(data: unknown, status = 200, extraHeaders?: Record<string, str
   return withSecurityHeaders(new Response(JSON.stringify(data).replace(/"isError":(true|false)/g, '"isError": $1'), { status, headers }));
 }
 
-function htmlResp(html: string, status = 200, extraHeaders?: HeadersInit): Response {
+// Pages use an external stylesheet and no scripts, so no 'unsafe-inline' and no nonce is needed.
+const PAGE_CSP =
+  "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
+
+function htmlResp(html: string, status = 200, extraHeaders?: HeadersInit, csp = false): Response {
   const headers = new Headers(extraHeaders);
   headers.set("Content-Type", "text/html; charset=utf-8");
+  if (csp) headers.set("Content-Security-Policy", PAGE_CSP);
   return withSecurityHeaders(new Response(html, { status, headers }));
 }
 
@@ -286,6 +291,20 @@ export default {
         return resp;
       }
 
+      // Stylesheet for the HTML pages (external so the CSP needs no 'unsafe-inline')
+      if (request.method === "GET" && path === "/assets/firefly-remote.css") {
+        return withSecurityHeaders(
+          new Response(STYLESHEET, {
+            status: 200,
+            headers: {
+              "Content-Type": "text/css; charset=utf-8",
+              "Cache-Control": "public, max-age=3600",
+              "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
+            },
+          }),
+        );
+      }
+
       // 4. Health / landing info
       if (request.method === "GET" && (path === "/" || path === "/health")) {
         resp = jsonResp({
@@ -438,6 +457,7 @@ export default {
             }),
             200,
             headers,
+            true,
           );
           return resp;
         }
@@ -523,6 +543,7 @@ export default {
           }),
           200,
           headers,
+          true,
         );
         return resp;
       }
@@ -888,7 +909,7 @@ export default {
           return resp;
         }
         logAccountId = actor.account_id;
-        const [linksRes, invitesRes] = await Promise.all([
+        const [linksRes, invitesRes, appsRes] = await Promise.all([
           rpc<{ links: Array<{ peer_handle: string; peer_role: string; linked_at: string }> }>(
             accountStub(env, actor.account_id),
             "listLinks",
@@ -896,6 +917,11 @@ export default {
           rpc<{ invites: Array<{ invite_id: string; direction: string; from_handle: string; to_handle: string | null; state: string; expires_at: string }> }>(
             coord,
             "listInvites",
+            { account_id: actor.account_id },
+          ),
+          rpc<{ apps: Array<{ client_id: string; client_name: string; authorized_at: number }> }>(
+            coord,
+            "listConnectedApps",
             { account_id: actor.account_id },
           ),
         ]);
@@ -906,9 +932,13 @@ export default {
             csrfToken: actor.csrf_token || "",
             links: linksRes.links,
             invites: invitesRes.invites,
+            apps: appsRes.apps,
             banner: url.searchParams.get("msg") || undefined,
             error: url.searchParams.get("err") || undefined,
           }),
+          200,
+          undefined,
+          true,
         );
         return resp;
       }
@@ -1035,6 +1065,24 @@ export default {
           return resp;
         }
 
+        if (path === "/account/revoke-app") {
+          const clientId = (params.client_id || "").trim();
+          if (!clientId || clientId.length > 128) {
+            resp = jsonResp({ error: "client_id_required" }, 400);
+            return resp;
+          }
+          const rv = await rpc<{ ok: boolean; revoked: number }>(coord, "revokeClientTokens", {
+            account_id: actor.account_id,
+            client_id: clientId,
+          });
+          resp = wantsJson
+            ? jsonResp({ ok: true, revoked_client_id: clientId, revoked_tokens: rv.revoked })
+            : withSecurityHeaders(
+                Response.redirect(origin + "/account?msg=" + encodeURIComponent("App access revoked"), 302),
+              );
+          return resp;
+        }
+
         if (path === "/account/revoke-tokens") {
           await rpc(coord, "revokeAllAccountTokens", { account_id: actor.account_id });
           resp = wantsJson
@@ -1072,9 +1120,10 @@ export default {
             return resp;
           }
           resp = htmlResp(
-            `<!doctype html><meta charset="utf-8"><title>Account deleted</title><body style="font-family:system-ui;max-width:600px;margin:2rem auto"><h1>Account deleted</h1><p>Your Durable Object, messages (${acctDel.deletedMessages}), links (${acctDel.deletedLinks}), tokens, and invites have been permanently removed.</p></body>`,
+            `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Account deleted</title><link rel="stylesheet" href="/assets/firefly-remote.css" /></head><body><h1>Account deleted</h1><p>Your Durable Object, messages (${acctDel.deletedMessages}), links (${acctDel.deletedLinks}), tokens, and invites have been permanently removed.</p></body></html>`,
             200,
             headers,
+            true,
           );
           return resp;
         }

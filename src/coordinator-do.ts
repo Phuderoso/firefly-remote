@@ -8,7 +8,18 @@ import {
   MAX_DCR_CLIENTS,
   SESSION_TTL_MS,
 } from "./types";
-import { randomTokenHex, sha256Hex, timingSafeEqual, utcDayString } from "./crypto";
+import { hmacSha256Utf8Hex, randomTokenHex, sha256Hex, timingSafeEqual, utcDayString } from "./crypto";
+
+// Rate-limit buckets keyed by client IP. The IP is replaced by HMAC-SHA256(secret, ip)
+// before it is written, so the raw IP address is never stored.
+const IP_BUCKET_PREFIXES = ["reg_ip:", "login_ip:", "tok_ip:", "mcp_ip:", "rev_ip:"];
+const IP_PSEUDONYM_RE = /^[0-9a-f]{64}$/;
+// Hard cap on any rate-limit window: no counter row can outlive this.
+export const RATE_LIMIT_MAX_WINDOW_MS = 2 * 60 * 60 * 1000;
+// Periodic purge interval (DO alarm).
+export const PURGE_ALARM_INTERVAL_MS = 60 * 60 * 1000;
+// Used only if the secret is missing: random per isolate, never persisted, never logged.
+let ephemeralIpKey: string | null = null;
 
 export class GlobalCoordinatorDO extends DurableObject<Env> {
   private initialized = false;
@@ -166,11 +177,90 @@ export class GlobalCoordinatorDO extends DurableObject<Env> {
     };
   }
 
-  private checkRateLimit(bucket: string, limit: number, windowMs: number): {
+  private ipKey(): string {
+    const k = this.env.RATE_LIMIT_IP_HMAC_KEY;
+    if (k && k.length >= 16) return k;
+    if (!ephemeralIpKey) ephemeralIpKey = randomTokenHex(32);
+    return ephemeralIpKey;
+  }
+
+  /** Replace the IP part of an IP-keyed bucket with its HMAC-SHA256 pseudonym. */
+  private async pseudonymizeBucket(bucket: string): Promise<string> {
+    for (const p of IP_BUCKET_PREFIXES) {
+      if (bucket.startsWith(p)) {
+        const rest = bucket.slice(p.length);
+        if (IP_PSEUDONYM_RE.test(rest)) return bucket;
+        return p + (await hmacSha256Utf8Hex(this.ipKey(), rest));
+      }
+    }
+    return bucket;
+  }
+
+  /**
+   * Delete expired rows: rate-limit counters past reset_at (and any legacy row that
+   * still holds a plain-text IP), tokens, authorization codes, login challenges,
+   * sessions and invites past expires_at.
+   */
+  private purgeExpired(): Record<string, number> {
+    const sql = this.ctx.storage.sql;
+    const now = Date.now();
+    const out: Record<string, number> = {};
+    out.rate_limits = sql.exec(`DELETE FROM rate_limits WHERE reset_at <= ?`, now).rowsWritten;
+    // Legacy rows written before IP pseudonymization: drop any IP bucket not keyed by a 64-hex HMAC.
+    let legacy = 0;
+    for (const p of IP_BUCKET_PREFIXES) {
+      const rows = sql
+        .exec<{ bucket: string }>(`SELECT bucket FROM rate_limits WHERE substr(bucket, 1, ?) = ?`, p.length, p)
+        .toArray();
+      for (const r of rows) {
+        if (!IP_PSEUDONYM_RE.test(r.bucket.slice(p.length))) {
+          legacy += sql.exec(`DELETE FROM rate_limits WHERE bucket = ?`, r.bucket).rowsWritten;
+        }
+      }
+    }
+    out.rate_limits_legacy_ip = legacy;
+    // Safety net: nothing in rate_limits may live longer than the max window.
+    out.rate_limits_over_cap = sql.exec(
+      `DELETE FROM rate_limits WHERE reset_at > ?`,
+      now + RATE_LIMIT_MAX_WINDOW_MS,
+    ).rowsWritten;
+    out.tokens = sql.exec(`DELETE FROM tokens WHERE expires_at <= ?`, now).rowsWritten;
+    out.auth_codes = sql.exec(`DELETE FROM auth_codes WHERE expires_at <= ?`, now).rowsWritten;
+    out.login_challenges = sql.exec(`DELETE FROM login_challenges WHERE expires_at <= ?`, now).rowsWritten;
+    out.sessions = sql.exec(`DELETE FROM sessions WHERE expires_at <= ?`, now).rowsWritten;
+    out.invites = sql.exec(`DELETE FROM invites WHERE expires_at <= ?`, now).rowsWritten;
+    out.oauth_clients_unused = sql.exec(
+      `DELETE FROM oauth_clients WHERE last_used_at IS NULL AND created_at < ?`,
+      now - 24 * 60 * 60 * 1000,
+    ).rowsWritten;
+    return out;
+  }
+
+  private async ensurePurgeAlarm(): Promise<void> {
+    try {
+      const current = await this.ctx.storage.getAlarm();
+      if (current === null) {
+        await this.ctx.storage.setAlarm(Date.now() + PURGE_ALARM_INTERVAL_MS);
+      }
+    } catch {
+      // Alarm scheduling failure must not break requests; opportunistic purge still runs.
+    }
+  }
+
+  async alarm(): Promise<void> {
+    this.ensureSchema();
+    this.purgeExpired();
+    await this.ctx.storage.setAlarm(Date.now() + PURGE_ALARM_INTERVAL_MS);
+  }
+
+  private async checkRateLimit(bucket: string, limit: number, windowMs: number): Promise<{
     allowed: boolean;
     retryAfter: number;
     remaining: number;
-  } {
+  }> {
+    bucket = await this.pseudonymizeBucket(bucket);
+    windowMs = Math.min(windowMs, RATE_LIMIT_MAX_WINDOW_MS);
+    this.purgeExpired();
     const sql = this.ctx.storage.sql;
     const now = Date.now();
     const rows = sql
@@ -204,6 +294,7 @@ export class GlobalCoordinatorDO extends DurableObject<Env> {
 
   async fetch(request: Request): Promise<Response> {
     this.ensureSchema();
+    await this.ensurePurgeAlarm();
     const url = new URL(request.url);
     const action = url.pathname.replace(/^\/rpc\//, "");
     const body = request.method === "POST" ? ((await request.json()) as Record<string, unknown>) : {};
@@ -221,12 +312,25 @@ export class GlobalCoordinatorDO extends DurableObject<Env> {
     const sql = this.ctx.storage.sql;
     const now = Date.now();
 
+    // Opportunistic purge of expired rows on coordinator writes.
+    if (
+      action === "startLoginChallenge" ||
+      action === "completeLoginChallenge" ||
+      action === "reviewerLogin" ||
+      action === "createAuthCode" ||
+      action === "storeTokens" ||
+      action === "createInvite" ||
+      action === "registerClient"
+    ) {
+      this.purgeExpired();
+    }
+
     switch (action) {
       case "rateLimit": {
         const bucket = String(b.bucket);
         const limit = Number(b.limit);
         const windowMs = Number(b.windowMs);
-        const rl = this.checkRateLimit(bucket, limit, windowMs);
+        const rl = await this.checkRateLimit(bucket, limit, windowMs);
         const usage = this.bumpUsage(Number(b.reqDelta ?? 1), 1);
         return { ...rl, usage };
       }
@@ -327,7 +431,7 @@ export class GlobalCoordinatorDO extends DurableObject<Env> {
         const codeHash = String(b.codeHash);
         const emailHash = String(b.emailHash);
         // Rate limit per email hash: 5 per hour
-        const rl = this.checkRateLimit("email_acct:" + emailHash, 5, 60 * 60 * 1000);
+        const rl = await this.checkRateLimit("email_acct:" + emailHash, 5, 60 * 60 * 1000);
         if (!rl.allowed) {
           return { ok: false, reason: "email_rate_limited", retryAfter: rl.retryAfter };
         }
@@ -436,9 +540,9 @@ export class GlobalCoordinatorDO extends DurableObject<Env> {
         const credHash = String(b.credHash ?? "");
         const ip = String(b.ip ?? "unknown");
 
-        const rlIp = this.checkRateLimit("rev_ip:" + ip, 5, 60 * 1000);
+        const rlIp = await this.checkRateLimit("rev_ip:" + ip, 5, 60 * 1000);
         if (!rlIp.allowed) return { ok: false, status: 429, retryAfter: rlIp.retryAfter, reason: "rate_limited" };
-        const rlUser = this.checkRateLimit("rev_u:" + handle, 10, 60 * 60 * 1000);
+        const rlUser = await this.checkRateLimit("rev_u:" + handle, 10, 60 * 60 * 1000);
         if (!rlUser.allowed) return { ok: false, status: 429, retryAfter: rlUser.retryAfter, reason: "rate_limited" };
 
         const rows = sql
@@ -674,6 +778,45 @@ export class GlobalCoordinatorDO extends DurableObject<Env> {
         return { ok: true };
       }
 
+      case "listConnectedApps": {
+        const accountId = String(b.account_id);
+        const rows = sql
+          .exec<{ client_id: string; client_name: string | null; authorized_at: number; active_tokens: number }>(
+            `SELECT t.client_id AS client_id, c.client_name AS client_name,
+                    MIN(t.created_at) AS authorized_at, COUNT(*) AS active_tokens
+             FROM tokens t LEFT JOIN oauth_clients c ON c.client_id = t.client_id
+             WHERE t.account_id = ? AND t.revoked = 0 AND t.expires_at > ?
+             GROUP BY t.client_id
+             ORDER BY authorized_at ASC`,
+            accountId,
+            now,
+          )
+          .toArray();
+        return {
+          apps: rows.map((r) => ({
+            client_id: r.client_id,
+            client_name: r.client_name ?? "Unknown app",
+            authorized_at: r.authorized_at,
+            active_tokens: r.active_tokens,
+          })),
+        };
+      }
+
+      case "revokeClientTokens": {
+        const accountId = String(b.account_id);
+        const clientId = String(b.client_id ?? "");
+        if (!clientId) return { ok: false, revoked: 0 };
+        const n = sql.exec(
+          `UPDATE tokens SET revoked = 1 WHERE account_id = ? AND client_id = ? AND revoked = 0`,
+          accountId,
+          clientId,
+        ).rowsWritten;
+        // Pending authorization codes for this app are dropped too.
+        sql.exec(`DELETE FROM auth_codes WHERE account_id = ? AND client_id = ?`, accountId, clientId);
+        this.bumpUsage(0, 1);
+        return { ok: true, revoked: n };
+      }
+
       case "revokeAllAccountTokens": {
         const accountId = String(b.account_id);
         sql.exec(`UPDATE tokens SET revoked = 1 WHERE account_id = ?`, accountId);
@@ -842,10 +985,14 @@ export class GlobalCoordinatorDO extends DurableObject<Env> {
       case "deleteAccount": {
         const accountId = String(b.account_id);
         const acct = sql
-          .exec<{ email_hash: string }>(`SELECT email_hash FROM accounts WHERE account_id = ?`, accountId)
+          .exec<{ email_hash: string; handle: string }>(
+            `SELECT email_hash, handle FROM accounts WHERE account_id = ?`,
+            accountId,
+          )
           .toArray();
         if (acct.length === 0) return { ok: false, deleted: false };
         const emailHash = acct[0].email_hash;
+        const handle = acct[0].handle;
 
         const tokensDel = sql.exec(`DELETE FROM tokens WHERE account_id = ?`, accountId).rowsWritten;
         const sessionsDel = sql.exec(`DELETE FROM sessions WHERE account_id = ?`, accountId).rowsWritten;
@@ -857,6 +1004,21 @@ export class GlobalCoordinatorDO extends DurableObject<Env> {
         ).rowsWritten;
         sql.exec(`DELETE FROM daily_invites WHERE account_id = ?`, accountId);
         sql.exec(`DELETE FROM login_challenges WHERE email_hash = ?`, emailHash);
+        // Rate-limit counters tied to this account: per-account buckets end in ":" + account_id
+        // (mcp_acct:, tok_acct:), the per-email login counter uses the email hash, and the
+        // reviewer counter uses the handle. IP counters are pseudonymous and expire on their own.
+        let rlDel = 0;
+        const rlRows = sql.exec<{ bucket: string }>(`SELECT bucket FROM rate_limits`).toArray();
+        for (const r of rlRows) {
+          const bk = r.bucket;
+          if (
+            bk.endsWith(":" + accountId) ||
+            bk === "email_acct:" + emailHash ||
+            bk === "rev_u:" + handle.toLowerCase()
+          ) {
+            rlDel += sql.exec(`DELETE FROM rate_limits WHERE bucket = ?`, bk).rowsWritten;
+          }
+        }
         sql.exec(`DELETE FROM accounts WHERE account_id = ?`, accountId);
         this.bumpUsage(0, 6);
         return {
@@ -867,6 +1029,7 @@ export class GlobalCoordinatorDO extends DurableObject<Env> {
             sessions: sessionsDel,
             auth_codes: codesDel,
             invites: invitesDel,
+            rate_limits: rlDel,
           },
         };
       }
@@ -878,10 +1041,23 @@ export class GlobalCoordinatorDO extends DurableObject<Env> {
           `SELECT account_id, handle, is_reviewer FROM accounts`,
         ).toArray();
         const clients = sql.exec<{ c: number }>(`SELECT COUNT(*) AS c FROM oauth_clients`).one().c;
+        const rateLimits = sql
+          .exec<{ bucket: string; reset_at: number }>(`SELECT bucket, reset_at FROM rate_limits`)
+          .toArray();
+        const count = (t: string) => sql.exec<{ c: number }>(`SELECT COUNT(*) AS c FROM ${t}`).one().c;
         return {
           tokenHashes: tokens.map((t) => t.token_hash),
           accounts,
           clientCount: clients,
+          rateLimits,
+          counts: {
+            tokens: count("tokens"),
+            auth_codes: count("auth_codes"),
+            login_challenges: count("login_challenges"),
+            sessions: count("sessions"),
+            invites: count("invites"),
+          },
+          alarm: await this.ctx.storage.getAlarm(),
         };
       }
 

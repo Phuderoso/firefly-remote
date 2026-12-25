@@ -10,6 +10,7 @@ export default defineWorkersConfig({
           bindings: {
             OPENAI_APPS_CHALLENGE: "test-openai-challenge-token-0123456789",
             ADMIN_PROVISION_SECRET: "test-admin-secret-for-unit-tests",
+            RATE_LIMIT_IP_HMAC_KEY: "test-rate-limit-ip-hmac-key-not-a-secret",
           },
         },
       },
