@@ -70,7 +70,23 @@ function textResp(text: string, status = 200, extraHeaders?: Record<string, stri
 }
 
 function getClientIp(request: Request): string {
-  return request.headers.get("CF-Connecting-IP") || "unknown";
+  const raw = request.headers.get("CF-Connecting-IP") || "unknown";
+  return ipBucketKey(raw);
+}
+
+// IPv6 clients often rotate addresses inside their /64, so IPv6 rate-limit keys use the /64 prefix.
+export function ipBucketKey(raw: string): string {
+  if (!raw.includes(":")) return raw;
+  let head = raw.toLowerCase();
+  if (head.includes("::")) {
+    const [l, r] = head.split("::");
+    const left = l ? l.split(":") : [];
+    const right = r ? r.split(":") : [];
+    const fill = new Array(Math.max(0, 8 - left.length - right.length)).fill("0");
+    head = [...left, ...fill, ...right].join(":");
+  }
+  const parts = head.split(":").slice(0, 4).map((h) => h.replace(/^0+(?=.)/, ""));
+  return parts.join(":") + "::/64";
 }
 
 function parseCookies(request: Request): Record<string, string> {
@@ -1179,8 +1195,17 @@ export default {
           limit: 30,
           windowMs: 60_000,
         });
-        if (!rlAdmin.allowed) {
-          resp = jsonResp({ error: "too_many_requests" }, 429, { "Retry-After": String(rlAdmin.retryAfter) });
+        // Global cap across all clients, so rotating source addresses cannot bypass the per-IP limit.
+        const rlAdminAll = rlAdmin.allowed
+          ? await rpc<{ allowed: boolean; retryAfter: number }>(coord, "rateLimit", {
+              bucket: "admin_global",
+              limit: 60,
+              windowMs: 60_000,
+            })
+          : rlAdmin;
+        if (!rlAdmin.allowed || !rlAdminAll.allowed) {
+          const ra = !rlAdmin.allowed ? rlAdmin.retryAfter : rlAdminAll.retryAfter;
+          resp = jsonResp({ error: "too_many_requests" }, 429, { "Retry-After": String(ra) });
           return resp;
         }
       }

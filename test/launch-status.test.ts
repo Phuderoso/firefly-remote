@@ -101,3 +101,31 @@ describe("launch status, security.txt, monitor and backup", () => {
     });
     expect(other.status).toBe(401);
   });
+
+  it("rate limits /admin across rotating IPv6 addresses in the same /64", async () => {
+    let last = 0;
+    for (let i = 0; i < 31; i++) {
+      const res = await SELF.fetch(ORIGIN + "/admin/backup-bookmarks", {
+        method: "POST",
+        headers: { "CF-Connecting-IP": `2001:db8:1:2::${(i + 1).toString(16)}` },
+        body: "{}",
+      });
+      last = res.status;
+    }
+    expect(last).toBe(429);
+  });
+
+  it("caps /admin globally when source addresses rotate across prefixes", async () => {
+    const statuses: number[] = [];
+    for (let i = 0; i < 61; i++) {
+      const res = await SELF.fetch(ORIGIN + "/admin/backup-bookmarks", {
+        method: "POST",
+        headers: { "CF-Connecting-IP": `198.51.100.${i + 1}` },
+        body: "{}",
+      });
+      statuses.push(res.status);
+    }
+    // Earlier tests in this file share the global counter, so only require that the cap trips.
+    expect(statuses).toContain(429);
+    expect(statuses.at(-1)).toBe(429);
+  });
