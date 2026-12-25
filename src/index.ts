@@ -334,7 +334,7 @@ export default {
       if (request.method === "GET" && path === "/") {
         resp = jsonResp({
           service: "firefly-remote",
-          version: env.SERVER_VERSION || "0.3.2",
+          version: env.SERVER_VERSION || "0.3.4",
           mcp_endpoint: origin + "/mcp",
           account_portal: origin + "/account",
         });
@@ -915,7 +915,7 @@ export default {
             result: {
               protocolVersion: chosen,
               capabilities: { tools: {} },
-              serverInfo: { name: "firefly-remote", version: env.SERVER_VERSION || "0.3.2" },
+              serverInfo: { name: "firefly-remote", version: env.SERVER_VERSION || "0.3.4" },
             },
           });
           return resp;

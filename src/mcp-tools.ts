@@ -32,7 +32,7 @@ export interface McpToolDef {
 }
 
 /**
- * Exact 9 tools matching firefly-nexus 0.3.2 names, titles, and annotations,
+ * Exact 9 tools matching firefly-nexus 0.3.4 names, titles, and annotations,
  * scoped strictly to the authenticated account's Durable Object.
  */
 export const MCP_TOOLS: McpToolDef[] = [

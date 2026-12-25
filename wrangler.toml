@@ -11,7 +11,7 @@ routes = [
 [vars]
 CANONICAL_ORIGIN = "https://remote.firefly-nexus.limeprime.online"
 LOGIN_EMAIL_ADDRESS = "login@limeprime.online"
-SERVER_VERSION = "0.3.2"
+SERVER_VERSION = "0.3.4"
 MAX_ACTIVE_ACCOUNTS = "100"
 CIRCUIT_BREAKER_THRESHOLD = "80000"
 DAILY_SENDS_PER_ACCOUNT = "200"

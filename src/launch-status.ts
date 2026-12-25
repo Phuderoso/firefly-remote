@@ -62,7 +62,7 @@ export async function buildHealthReport(env: Env): Promise<HealthReport> {
     ok: storageOk,
     service: "firefly-remote",
     status: storageOk ? "ok" : "degraded",
-    version: env.SERVER_VERSION || "0.3.2",
+    version: env.SERVER_VERSION || "0.3.4",
     checks: { coordinator_storage: storageOk ? "ok" : "error" },
     checked_at: new Date().toISOString(),
     mcp_endpoint: origin + "/mcp",

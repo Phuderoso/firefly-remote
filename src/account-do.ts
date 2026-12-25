@@ -730,7 +730,7 @@ export class AccountDO extends DurableObject<Env> {
         return {
           data: {
             ok: true,
-            version: this.env.SERVER_VERSION ?? "0.3.2",
+            version: this.env.SERVER_VERSION ?? "0.3.4",
             account: profile.handle,
             linked_peers: linksCount,
             signing_key_id: profile.key_id,
