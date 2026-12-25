@@ -9,6 +9,8 @@ export interface Env {
   DAILY_SENDS_PER_ACCOUNT: string;
   OPENAI_APPS_CHALLENGE?: string;
   ADMIN_PROVISION_SECRET?: string;
+  /** Optional dedicated secret for /admin/accounts/*; falls back to ADMIN_PROVISION_SECRET. */
+  ADMIN_SECRET?: string;
   /** Secret used to HMAC client IPs before they are stored in rate_limits. */
   RATE_LIMIT_IP_HMAC_KEY?: string;
   ALERT_EMAIL_TO?: string;

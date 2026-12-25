@@ -113,7 +113,22 @@ export class GlobalCoordinatorDO extends DurableObject<Env> {
         PRIMARY KEY (account_id, day_utc)
       );
     `);
+    // Migration: suspension flag for abuse handling (idempotent).
+    const cols = sql.exec<{ name: string }>(`PRAGMA table_info(accounts)`).toArray().map((c) => c.name);
+    if (!cols.includes("suspended")) {
+      sql.exec(`ALTER TABLE accounts ADD COLUMN suspended INTEGER NOT NULL DEFAULT 0`);
+    }
+    if (!cols.includes("suspended_at")) {
+      sql.exec(`ALTER TABLE accounts ADD COLUMN suspended_at INTEGER`);
+    }
     this.initialized = true;
+  }
+
+  private isSuspended(accountId: string): boolean {
+    const rows = this.ctx.storage.sql
+      .exec<{ suspended: number }>(`SELECT suspended FROM accounts WHERE account_id = ?`, accountId)
+      .toArray();
+    return rows.length > 0 && rows[0].suspended === 1;
   }
 
   private getCbThreshold(): number {
@@ -475,11 +490,14 @@ export class GlobalCoordinatorDO extends DurableObject<Env> {
 
         // Check if account already exists for email_hash
         const existing = sql
-          .exec<{ account_id: string; handle: string; is_reviewer: number }>(
-            `SELECT account_id, handle, is_reviewer FROM accounts WHERE email_hash = ?`,
+          .exec<{ account_id: string; handle: string; is_reviewer: number; suspended: number }>(
+            `SELECT account_id, handle, is_reviewer, suspended FROM accounts WHERE email_hash = ?`,
             ch.email_hash,
           )
           .toArray();
+        if (existing.length > 0 && existing[0].suspended === 1) {
+          return { ok: false, status: 403, reason: "account_suspended" };
+        }
 
         let accountId: string;
         let handle: string;
@@ -558,6 +576,9 @@ export class GlobalCoordinatorDO extends DurableObject<Env> {
         if (!timingSafeEqual(credHash, rows[0].reviewer_cred_hash)) {
           return { ok: false, status: 401, reason: "invalid_reviewer_credentials" };
         }
+        if (this.isSuspended(rows[0].account_id)) {
+          return { ok: false, status: 403, reason: "account_suspended" };
+        }
 
         const sessionToken = randomTokenHex(32);
         const sessionHash = await sha256Hex(sessionToken);
@@ -604,12 +625,12 @@ export class GlobalCoordinatorDO extends DurableObject<Env> {
           .toArray();
         if (rows.length === 0 || rows[0].expires_at <= now) return { found: false };
         const acct = sql
-          .exec<{ account_id: string; handle: string; is_reviewer: number }>(
-            `SELECT account_id, handle, is_reviewer FROM accounts WHERE account_id = ?`,
+          .exec<{ account_id: string; handle: string; is_reviewer: number; suspended: number }>(
+            `SELECT account_id, handle, is_reviewer, suspended FROM accounts WHERE account_id = ?`,
             rows[0].account_id,
           )
           .toArray();
-        if (acct.length === 0) return { found: false };
+        if (acct.length === 0 || acct[0].suspended === 1) return { found: false };
         return {
           found: true,
           account_id: acct[0].account_id,
@@ -736,6 +757,7 @@ export class GlobalCoordinatorDO extends DurableObject<Env> {
           )
           .toArray();
         if (acct.length === 0) return { valid: false, reason: "account_deleted" };
+        if (this.isSuspended(t.account_id)) return { valid: false, reason: "account_suspended" };
         return {
           valid: true,
           account_id: acct[0].account_id,
@@ -762,6 +784,7 @@ export class GlobalCoordinatorDO extends DurableObject<Env> {
         if (rows.length === 0) return { ok: false };
         const t = rows[0];
         if (t.token_type !== "refresh" || t.revoked !== 0 || t.expires_at <= now) return { ok: false };
+        if (this.isSuspended(t.account_id)) return { ok: false };
         const cur = sql.exec(
           `UPDATE tokens SET revoked = 1 WHERE token_hash = ? AND revoked = 0`,
           tokenHash,
@@ -980,6 +1003,46 @@ export class GlobalCoordinatorDO extends DurableObject<Env> {
             expires_at: new Date(r.expires_at).toISOString(),
           })),
         };
+      }
+
+      case "adminResolveAccount": {
+        const accountId = b.account_id ? String(b.account_id) : null;
+        const emailHash = b.email_hash ? String(b.email_hash) : null;
+        const rows = accountId
+          ? sql
+              .exec<{ account_id: string; suspended: number }>(
+                `SELECT account_id, suspended FROM accounts WHERE account_id = ?`,
+                accountId,
+              )
+              .toArray()
+          : sql
+              .exec<{ account_id: string; suspended: number }>(
+                `SELECT account_id, suspended FROM accounts WHERE email_hash = ?`,
+                emailHash,
+              )
+              .toArray();
+        if (rows.length === 0) return { found: false };
+        return { found: true, account_id: rows[0].account_id, suspended: rows[0].suspended === 1 };
+      }
+
+      case "adminSuspendAccount": {
+        const accountId = String(b.account_id);
+        const exists = sql.exec<{ c: number }>(`SELECT COUNT(*) AS c FROM accounts WHERE account_id = ?`, accountId).one().c;
+        if (exists === 0) return { ok: false, found: false };
+        sql.exec(`UPDATE accounts SET suspended = 1, suspended_at = ? WHERE account_id = ?`, now, accountId);
+        const tokens = sql.exec(`UPDATE tokens SET revoked = 1 WHERE account_id = ? AND revoked = 0`, accountId).rowsWritten;
+        const sessions = sql.exec(`DELETE FROM sessions WHERE account_id = ?`, accountId).rowsWritten;
+        const codes = sql.exec(`DELETE FROM auth_codes WHERE account_id = ?`, accountId).rowsWritten;
+        this.bumpUsage(0, 3);
+        return { ok: true, found: true, suspended: true, revoked_tokens: tokens, deleted_sessions: sessions, deleted_auth_codes: codes };
+      }
+
+      case "adminReactivateAccount": {
+        const accountId = String(b.account_id);
+        const cur = sql.exec(`UPDATE accounts SET suspended = 0, suspended_at = NULL WHERE account_id = ?`, accountId);
+        if (cur.rowsWritten === 0) return { ok: false, found: false };
+        this.bumpUsage(0, 1);
+        return { ok: true, found: true, suspended: false };
       }
 
       case "deleteAccount": {

@@ -1242,6 +1242,69 @@ export default {
         return resp;
       }
 
+      // 13. Admin abuse handling: suspend / reactivate / delete an account.
+      // Protected by ADMIN_SECRET if set, otherwise ADMIN_PROVISION_SECRET. Constant-time comparison.
+      if (request.method === "POST" && /^\/admin\/accounts\/(suspend|reactivate|delete)$/.test(path)) {
+        const adminAction = path.slice("/admin/accounts/".length) as "suspend" | "reactivate" | "delete";
+        const expectedSecret = env.ADMIN_SECRET || env.ADMIN_PROVISION_SECRET || "";
+        const providedSecret = request.headers.get("X-Admin-Secret") || "";
+        const [expHash, provHash] = await Promise.all([sha256Hex(expectedSecret), sha256Hex(providedSecret)]);
+        const secretOk = Boolean(expectedSecret) && Boolean(providedSecret) && timingSafeEqual(expHash, provHash);
+        if (!secretOk) {
+          console.log(JSON.stringify({ event: "admin_account_action", action: adminAction, ok: false, reason: "unauthorized" }));
+          resp = jsonResp({ error: "unauthorized" }, 401);
+          return resp;
+        }
+        const body = (await request.json().catch(() => ({}))) as { account_id?: unknown; email_hash?: unknown };
+        const accountId = typeof body.account_id === "string" ? body.account_id.trim() : "";
+        const emailHash = typeof body.email_hash === "string" ? body.email_hash.trim().toLowerCase() : "";
+        const lookup = accountId ? "account_id" : "email_hash";
+        if ((!accountId && !emailHash) || (accountId && emailHash) || accountId.length > 128 || (emailHash && !/^[0-9a-f]{64}$/.test(emailHash))) {
+          console.log(JSON.stringify({ event: "admin_account_action", action: adminAction, ok: false, reason: "bad_request" }));
+          resp = jsonResp({ error: "invalid_request", error_description: "provide exactly one of account_id or email_hash (SHA-256 hex)" }, 400);
+          return resp;
+        }
+        const found = await rpc<{ found: boolean; account_id?: string; suspended?: boolean }>(coord, "adminResolveAccount", {
+          account_id: accountId || undefined,
+          email_hash: emailHash || undefined,
+        });
+        if (!found.found || !found.account_id) {
+          console.log(JSON.stringify({ event: "admin_account_action", action: adminAction, lookup, ok: false, reason: "not_found" }));
+          resp = jsonResp({ error: "account_not_found" }, 404);
+          return resp;
+        }
+        const target = found.account_id;
+        logAccountId = target;
+        let result: Record<string, unknown>;
+        if (adminAction === "suspend") {
+          result = await rpc<Record<string, unknown>>(coord, "adminSuspendAccount", { account_id: target });
+        } else if (adminAction === "reactivate") {
+          result = await rpc<Record<string, unknown>>(coord, "adminReactivateAccount", { account_id: target });
+        } else {
+          const acctDel = await rpc<{ ok: boolean; peerIds: string[]; deletedMessages: number; deletedLinks: number }>(
+            accountStub(env, target),
+            "deleteAll",
+          );
+          await Promise.all(
+            (acctDel.peerIds || []).map((pid) => rpc(accountStub(env, pid), "removeLink", { peer_account_id: target })),
+          );
+          const coordDel = await rpc<{ ok: boolean; counts?: Record<string, number> }>(coord, "deleteAccount", { account_id: target });
+          result = {
+            ok: true,
+            account_deleted: true,
+            deleted_messages: acctDel.deletedMessages,
+            deleted_links: acctDel.deletedLinks,
+            deleted_coordinator: coordDel.counts ?? {},
+          };
+        }
+        // Audit log: action, opaque account id, lookup kind, outcome. No email, hash, handle, token or body.
+        console.log(
+          JSON.stringify({ event: "admin_account_action", action: adminAction, account_id: target, lookup, ok: result.ok !== false }),
+        );
+        resp = jsonResp({ action: adminAction, account_id: target, ...result }, result.ok === false ? 404 : 200);
+        return resp;
+      }
+
       resp = jsonResp({ error: "not_found" }, 404);
       return resp;
     } finally {

@@ -30,7 +30,7 @@ interface Stats {
 const stats = () => coordRpc<Stats>("debugStorageStats");
 
 async function sqlExec(query: string, ...binds: unknown[]): Promise<Array<Record<string, unknown>>> {
-  return runInDurableObject(coordStub(), (_inst, state) => state.storage.sql.exec(query, ...binds).toArray() as Array<Record<string, unknown>>);
+  return runInDurableObject(coordStub(), (_inst: unknown, state: DurableObjectState) => state.storage.sql.exec(query, ...binds).toArray() as Array<Record<string, unknown>>);
 }
 
 async function loginSession(email: string, ip: string): Promise<{ sessionCookie: string; handle: string }> {
