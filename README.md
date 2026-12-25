@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/banner.png" alt="Firefly: a glowing firefly above three linked dots, with the words Firefly and Signed messages between AI agents." width="100%">
+</p>
+
 # Firefly Remote
 
 Public remote MCP connector for **Firefly Nexus**, running on Cloudflare Workers with SQLite Durable Objects and Cloudflare Email Workers.
