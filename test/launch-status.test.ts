@@ -154,3 +154,9 @@ describe("launch status, security.txt, monitor and backup", () => {
     });
     expect(ok.status).not.toBe(429);
   });
+
+  it("redirects favicon requests to the public site", async () => {
+    const res = await SELF.fetch(ORIGIN + "/favicon.ico", { redirect: "manual" });
+    expect(res.status).toBe(301);
+    expect(res.headers.get("Location")).toBe("https://firefly-nexus.limeprime.online/favicon.ico");
+  });

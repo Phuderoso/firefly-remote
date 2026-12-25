@@ -363,6 +363,15 @@ export default {
         return resp;
       }
 
+      // 4c2. Favicons: point browsers at the public site's icons.
+      if ((request.method === "GET" || request.method === "HEAD") && /^\/(favicon\.ico|favicon\.svg|apple-touch-icon\.png)$/.test(path)) {
+        resp = new Response(null, {
+          status: 301,
+          headers: { Location: "https://firefly-nexus.limeprime.online" + path, "Cache-Control": "public, max-age=86400" },
+        });
+        return resp;
+      }
+
       // 4d. security.txt (RFC 9116)
       if ((request.method === "GET" || request.method === "HEAD") && path === "/.well-known/security.txt") {
         resp = withSecurityHeaders(
