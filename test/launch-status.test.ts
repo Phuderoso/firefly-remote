@@ -129,3 +129,28 @@ describe("launch status, security.txt, monitor and backup", () => {
     expect(statuses).toContain(429);
     expect(statuses.at(-1)).toBe(429);
   });
+
+  it("lets a valid admin secret through even when the /admin cap is exhausted", async () => {
+    for (let i = 0; i < 61; i++) {
+      await SELF.fetch(ORIGIN + "/admin/backup-bookmarks", {
+        method: "POST",
+        headers: { "CF-Connecting-IP": `192.0.2.${i + 1}` },
+        body: "{}",
+      });
+    }
+    const blocked = await SELF.fetch(ORIGIN + "/admin/backup-bookmarks", {
+      method: "POST",
+      headers: { "CF-Connecting-IP": "192.0.2.200" },
+      body: "{}",
+    });
+    expect(blocked.status).toBe(429);
+    const secret = (env as unknown as { ADMIN_SECRET?: string; ADMIN_PROVISION_SECRET?: string });
+    const s = secret.ADMIN_SECRET || secret.ADMIN_PROVISION_SECRET;
+    if (!s) return;
+    const ok = await SELF.fetch(ORIGIN + "/admin/backup-bookmarks", {
+      method: "POST",
+      headers: { "CF-Connecting-IP": "192.0.2.201", "X-Admin-Secret": s },
+      body: "{}",
+    });
+    expect(ok.status).not.toBe(429);
+  });

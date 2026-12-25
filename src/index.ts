@@ -1189,7 +1189,13 @@ export default {
 
       // Per-IP rate limit for every /admin route, using the existing coordinator counter.
       // The IP is stored only as an HMAC pseudonym (bucket prefix admin_ip:).
-      if (path === "/admin" || path.startsWith("/admin/")) {
+      // A request carrying a valid admin secret is never rate limited, so the operator can always act during an attack.
+      const adminSecretOk =
+        (path === "/admin" || path.startsWith("/admin/")) &&
+        ((await adminAuthorized(request, env)) ||
+          (!!env.ADMIN_PROVISION_SECRET &&
+            (await adminAuthorized(request, { ...env, ADMIN_SECRET: env.ADMIN_PROVISION_SECRET } as Env))));
+      if (!adminSecretOk && (path === "/admin" || path.startsWith("/admin/"))) {
         const rlAdmin = await rpc<{ allowed: boolean; retryAfter: number }>(coord, "rateLimit", {
           bucket: "admin_ip:" + ip,
           limit: 30,
