@@ -1,0 +1,22 @@
+name: Uptime check
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  health:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check Firefly Remote /health
+        run: |
+          set -euo pipefail
+          code=$(curl -sS -o /tmp/health.json -w '%{http_code}' --max-time 20 https://remote.firefly-nexus.limeprime.online/health)
+          cat /tmp/health.json
+          echo
+          test "$code" = "200"
+          python3 -c 'import json; d=json.load(open("/tmp/health.json")); assert d.get("status", "ok") == "ok", d'

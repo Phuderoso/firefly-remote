@@ -16,6 +16,15 @@ import {
 import { verifyInboundLoginEmail } from "./email-auth";
 import { MCP_TOOLS, TOOL_ALIASES } from "./mcp-tools";
 import { renderAccountPage, renderConsentPage, renderLoginPage, STYLESHEET } from "./account-ui";
+import {
+  SECURITY_TXT,
+  adminAuthorized,
+  buildHealthReport,
+  recordBookmarks,
+  renderStatusPage,
+  restoreObject,
+  runMonitor,
+} from "./launch-status";
 
 export { GlobalCoordinatorDO, AccountDO };
 
@@ -305,14 +314,47 @@ export default {
         );
       }
 
-      // 4. Health / landing info
-      if (request.method === "GET" && (path === "/" || path === "/health")) {
+      // 4. Landing info (unchanged)
+      if (request.method === "GET" && path === "/") {
         resp = jsonResp({
           service: "firefly-remote",
           version: env.SERVER_VERSION || "0.3.2",
           mcp_endpoint: origin + "/mcp",
           account_portal: origin + "/account",
         });
+        return resp;
+      }
+
+      // 4b. Health check: also reads the coordinator storage, 503 when degraded
+      if ((request.method === "GET" || request.method === "HEAD") && path === "/health") {
+        const health = await buildHealthReport(env);
+        resp = jsonResp(health, health.ok ? 200 : 503);
+        return resp;
+      }
+
+      // 4c. Public status page
+      if (request.method === "GET" && path === "/status") {
+        const health = await buildHealthReport(env);
+        resp = withSecurityHeaders(
+          new Response(renderStatusPage(health), {
+            status: health.ok ? 200 : 503,
+            headers: {
+              "Content-Type": "text/html; charset=utf-8",
+              "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'",
+            },
+          }),
+        );
+        return resp;
+      }
+
+      // 4d. security.txt (RFC 9116)
+      if ((request.method === "GET" || request.method === "HEAD") && path === "/.well-known/security.txt") {
+        resp = withSecurityHeaders(
+          new Response(SECURITY_TXT, {
+            status: 200,
+            headers: { "Content-Type": "text/plain; charset=utf-8" },
+          }),
+        );
         return resp;
       }
 
@@ -1129,6 +1171,20 @@ export default {
         }
       }
 
+      // Per-IP rate limit for every /admin route, using the existing coordinator counter.
+      // The IP is stored only as an HMAC pseudonym (bucket prefix admin_ip:).
+      if (path === "/admin" || path.startsWith("/admin/")) {
+        const rlAdmin = await rpc<{ allowed: boolean; retryAfter: number }>(coord, "rateLimit", {
+          bucket: "admin_ip:" + ip,
+          limit: 30,
+          windowMs: 60_000,
+        });
+        if (!rlAdmin.allowed) {
+          resp = jsonResp({ error: "too_many_requests" }, 429, { "Retry-After": String(rlAdmin.retryAfter) });
+          return resp;
+        }
+      }
+
       // 12. Admin endpoint to provision/rotate the two reviewer test accounts (protected by ADMIN_PROVISION_SECRET)
       if (request.method === "POST" && path === "/admin/provision-reviewers") {
         const expectedSecret = env.ADMIN_PROVISION_SECRET || "";
@@ -1305,6 +1361,28 @@ export default {
         return resp;
       }
 
+      // Operator-only backup bookmarks and point-in-time restore (docs/BACKUP-RESTORE.md)
+      if (request.method === "POST" && (path === "/admin/backup-bookmarks" || path === "/admin/restore")) {
+        if (!(await adminAuthorized(request, env))) {
+          resp = jsonResp({ error: "unauthorized" }, 401);
+          return resp;
+        }
+        if (path === "/admin/backup-bookmarks") {
+          resp = jsonResp(await recordBookmarks(env));
+          return resp;
+        }
+        const body = (await request.json().catch(() => ({}))) as {
+          target?: string;
+          account_id?: string;
+          bookmark?: string;
+          at?: string;
+        };
+        const restored = await restoreObject(env, body);
+        console.log(JSON.stringify({ event: "admin_restore", target: body.target ?? null, status: restored.status }));
+        resp = jsonResp(restored.body, restored.status);
+        return resp;
+      }
+
       resp = jsonResp({ error: "not_found" }, 404);
       return resp;
     } finally {
@@ -1312,6 +1390,10 @@ export default {
       const dur = Date.now() - startMs;
       console.log(JSON.stringify({ route: path, method: request.method, account_id: logAccountId, duration_ms: dur }));
     }
+  },
+
+  async scheduled(_controller: ScheduledController, env: Env, _ctx: ExecutionContext): Promise<void> {
+    await runMonitor(env);
   },
 
   async email(message: ForwardableEmailMessage, env: Env, _ctx: ExecutionContext): Promise<void> {

@@ -30,3 +30,7 @@ new_sqlite_classes = ["GlobalCoordinatorDO", "AccountDO"]
 
 [observability]
 enabled = true
+
+# Uptime monitor: checks coordinator storage every 15 minutes (see docs/MONITORING.md).
+[triggers]
+crons = ["*/15 * * * *"]

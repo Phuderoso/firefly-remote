@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security vulnerability
+    url: https://github.com/Phuderoso/firefly-remote/blob/main/SECURITY.md
+    about: Do not open a public issue. Report privately as described in SECURITY.md (email nexus@limeprime.online or GitHub private vulnerability reporting).
+  - name: Support
+    url: mailto:nexus@limeprime.online
+    about: Questions about installing or using Firefly.

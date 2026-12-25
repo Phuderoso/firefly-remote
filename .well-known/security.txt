@@ -1,0 +1,5 @@
+Contact: mailto:nexus@limeprime.online
+Expires: 2027-12-24T00:00:00.000Z
+Preferred-Languages: en, pt
+Canonical: https://firefly-nexus.limeprime.online/.well-known/security.txt
+Policy: https://github.com/Phuderoso/firefly-nexus-plugin/blob/main/SECURITY.md

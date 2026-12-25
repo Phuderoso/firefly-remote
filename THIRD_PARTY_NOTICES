@@ -1,0 +1,147 @@
+THIRD-PARTY NOTICES
+
+Firefly Remote
+
+This repository's own code is licensed under Apache-2.0 (see LICENSE).
+package.json declares no runtime dependencies. The packages below are development
+dependencies recorded by license-checker from the installed npm tree (package-lock.json).
+They are used to test and deploy the Worker and are not bundled into the deployed Worker.
+
+- @cloudflare/kv-asset-handler@0.4.0: MIT OR Apache-2.0 — wrangler@cloudflare.com; https://github.com/cloudflare/workers-sdk
+- @cloudflare/kv-asset-handler@0.5.1: MIT OR Apache-2.0 — wrangler@cloudflare.com; https://github.com/cloudflare/workers-sdk
+- @cloudflare/unenv-preset@2.16.2: MIT OR Apache-2.0 — https://github.com/cloudflare/workers-sdk
+- @cloudflare/unenv-preset@2.7.3: MIT OR Apache-2.0 — https://github.com/cloudflare/workers-sdk
+- @cloudflare/vitest-pool-workers@0.8.71: MIT — https://github.com/cloudflare/workers-sdk
+- @cloudflare/workerd-linux-64@1.20250906.0: Apache-2.0 — https://github.com/cloudflare/workerd
+- @cloudflare/workerd-linux-64@1.20261217.1: Apache-2.0 — https://github.com/cloudflare/workerd
+- @cloudflare/workers-types@4.20260702.1: MIT OR Apache-2.0 — Cloudflare Workers DevProd Team; https://github.com/cloudflare/workerd
+- @cloudflare/workers-types@5.20261217.1: MIT OR Apache-2.0 — Cloudflare Workers DevProd Team; https://github.com/cloudflare/workerd
+- @cloudflare/workers-utils@0.67.1: MIT OR Apache-2.0 — workers-devprod@cloudflare.com; https://github.com/cloudflare/workers-sdk
+- @cspotcode/source-map-support@0.8.1: MIT — https://github.com/cspotcode/node-source-map-support
+- @esbuild/linux-x64@0.25.12: MIT — https://github.com/evanw/esbuild
+- @esbuild/linux-x64@0.25.4: MIT — https://github.com/evanw/esbuild
+- @esbuild/linux-x64@0.28.2: MIT — https://github.com/evanw/esbuild
+- @img/colour@1.1.0: MIT — https://github.com/lovell/colour
+- @img/sharp-libvips-linux-x64@1.0.4: LGPL-3.0-or-later — Lovell Fuller; https://github.com/lovell/sharp-libvips
+- @img/sharp-libvips-linux-x64@1.3.4: LGPL-3.0-or-later — Lovell Fuller; https://github.com/lovell/sharp-libvips
+- @img/sharp-linux-x64@0.33.5: Apache-2.0 — Lovell Fuller; https://github.com/lovell/sharp
+- @img/sharp-linux-x64@0.35.5: Apache-2.0 — Lovell Fuller; https://github.com/lovell/sharp
+- @jridgewell/resolve-uri@3.1.3: MIT — Justin Ridgewell; https://github.com/jridgewell/resolve-uri
+- @jridgewell/sourcemap-codec@1.6.0: MIT — Justin Ridgewell; https://github.com/jridgewell/sourcemaps
+- @jridgewell/trace-mapping@0.3.9: MIT — Justin Ridgewell; https://github.com/jridgewell/trace-mapping
+- @poppinss/colors@4.1.6: MIT — virk; https://github.com/poppinss/colors
+- @poppinss/dumper@0.6.5: MIT — Harminder Virk; https://github.com/poppinss/dumper
+- @poppinss/exception@1.2.3: MIT — Harminder Virk; https://github.com/poppinss/exception
+- @rollup/rollup-linux-x64-gnu@4.71.1: MIT — Lukas Taegert-Atkinson; https://github.com/rollup/rollup
+- @sindresorhus/is@7.2.0: MIT — Sindre Sorhus; https://github.com/sindresorhus/is
+- @speed-highlight/core@1.2.24: CC0-1.0 — matubu; https://github.com/speed-highlight/core
+- @types/estree@1.0.11: MIT — https://github.com/DefinitelyTyped/DefinitelyTyped
+- @types/node@26.6.12: MIT — https://github.com/DefinitelyTyped/DefinitelyTyped
+- @types/ws@8.5.10: MIT — https://github.com/DefinitelyTyped/DefinitelyTyped
+- @types/yargs-parser@21.0.3: MIT — https://github.com/DefinitelyTyped/DefinitelyTyped
+- @types/yargs@17.0.24: MIT — https://github.com/DefinitelyTyped/DefinitelyTyped
+- @vitest/expect@3.1.4: MIT — https://github.com/vitest-dev/vitest
+- @vitest/mocker@3.1.4: MIT — https://github.com/vitest-dev/vitest
+- @vitest/pretty-format@3.1.4: MIT — https://github.com/vitest-dev/vitest
+- @vitest/pretty-format@3.2.7: MIT — https://github.com/vitest-dev/vitest
+- @vitest/runner@3.1.4: MIT — https://github.com/vitest-dev/vitest
+- @vitest/runner@3.2.7: MIT — https://github.com/vitest-dev/vitest
+- @vitest/snapshot@3.1.4: MIT — https://github.com/vitest-dev/vitest
+- @vitest/snapshot@3.2.7: MIT — https://github.com/vitest-dev/vitest
+- @vitest/spy@3.1.4: MIT — https://github.com/vitest-dev/vitest
+- @vitest/utils@3.1.4: MIT — https://github.com/vitest-dev/vitest
+- @vitest/utils@3.2.7: MIT — https://github.com/vitest-dev/vitest
+- acorn-walk@8.3.2: MIT — https://github.com/acornjs/acorn
+- acorn@8.14.0: MIT — https://github.com/acornjs/acorn
+- assertion-error@2.0.1: MIT — Jake Luer; https://github.com/chaijs/assertion-error
+- birpc@0.2.14: MIT — Anthony Fu; https://github.com/antfu/birpc
+- blake3-wasm@2.1.5: MIT — Connor Peet; https://github.com/connor4312/blake3
+- cac@6.7.14: MIT — egoist; https://github.com/egoist/cac
+- chai@5.3.3: MIT — Jake Luer; https://github.com/chaijs/chai
+- chalk@5.3.0: MIT — https://github.com/chalk/chalk
+- check-error@2.1.3: MIT — Jake Luer; https://github.com/chaijs/check-error
+- cjs-module-lexer@1.4.3: MIT — Guy Bedford; https://github.com/nodejs/cjs-module-lexer
+- color-convert@2.0.1: MIT — Heather Arthur; https://github.com/Qix-/color-convert
+- color-name@1.1.4: MIT — DY; https://github.com/colorjs/color-name
+- color-string@1.9.1: MIT — Heather Arthur; https://github.com/Qix-/color-string
+- color@4.2.3: MIT — https://github.com/Qix-/color
+- cookie@1.1.1: MIT — Roman Shtylman; https://github.com/jshttp/cookie
+- debug@4.4.3: MIT — Josh Junon; https://github.com/debug-js/debug
+- deep-eql@5.0.2: MIT — Jake Luer; https://github.com/chaijs/deep-eql
+- defu@6.1.7: MIT — https://github.com/unjs/defu
+- detect-libc@2.1.2: Apache-2.0 — Lovell Fuller; https://github.com/lovell/detect-libc
+- devalue@5.9.4: MIT — https://github.com/sveltejs/devalue
+- devtools-protocol@0.0.1182435: BSD-3-Clause — The Chromium Authors; https://github.com/ChromeDevTools/devtools-protocol
+- dotenv@16.3.1: BSD-2-Clause — https://github.com/motdotla/dotenv
+- error-stack-parser-es@1.0.5: MIT — https://github.com/antfu/error-stack-parser-es
+- es-module-lexer@1.7.0: MIT — Guy Bedford; https://github.com/guybedford/es-module-lexer
+- esbuild@0.25.12: MIT — https://github.com/evanw/esbuild
+- esbuild@0.25.4: MIT — https://github.com/evanw/esbuild
+- esbuild@0.28.2: MIT — https://github.com/evanw/esbuild
+- estree-walker@3.0.3: MIT — Rich Harris; https://github.com/Rich-Harris/estree-walker
+- exit-hook@2.2.1: MIT — Sindre Sorhus; https://github.com/sindresorhus/exit-hook
+- expect-type@1.4.0: Apache-2.0 — https://github.com/mmkal/expect-type
+- exsolve@1.3.1: MIT — https://github.com/unjs/exsolve
+- fdir@6.5.0: MIT — thecodrr; https://github.com/thecodrr/fdir
+- glob-to-regexp@0.4.1: BSD-2-Clause — Nick Fitzgerald; https://github.com/fitzgen/glob-to-regexp
+- is-arrayish@0.3.4: MIT — Qix; https://github.com/qix-/node-is-arrayish
+- js-tokens@9.0.1: MIT — Simon Lydell; https://github.com/lydell/js-tokens
+- kleur@4.1.5: MIT — Luke Edwards; https://github.com/lukeed/kleur
+- loupe@3.2.1: MIT — Veselin Todorov; https://github.com/chaijs/loupe
+- magic-string@0.30.21: MIT — Rich Harris; https://github.com/Rich-Harris/magic-string
+- mime@3.0.0: MIT — Robert Kieffer; https://github.com/broofa/mime
+- miniflare@4.20250906.0: MIT — MrBBot; https://github.com/cloudflare/workers-sdk
+- miniflare@5.20261217.1: MIT — MrBBot; https://github.com/cloudflare/workers-sdk
+- ms@2.1.3: MIT — https://github.com/vercel/ms
+- nanoid@3.3.20: MIT — Andrey Sitnik; https://github.com/ai/nanoid
+- ohash@2.0.12: MIT — https://github.com/unjs/ohash
+- path-to-regexp@6.3.0: MIT — https://github.com/pillarjs/path-to-regexp
+- pathe@2.0.3: MIT — https://github.com/unjs/pathe
+- pathval@2.0.1: MIT — Veselin Todorov; https://github.com/chaijs/pathval
+- picocolors@1.1.1: ISC — Alexey Raspopov; https://github.com/alexeyraspopov/picocolors
+- picomatch@4.0.7: MIT — Jon Schlinkert; https://github.com/micromatch/picomatch
+- postcss@8.5.35: MIT — Andrey Sitnik; https://github.com/postcss/postcss
+- rollup@4.71.1: MIT — Rich Harris; https://github.com/rollup/rollup
+- semver@7.8.6: ISC — GitHub Inc.; https://github.com/npm/node-semver
+- sharp@0.33.5: Apache-2.0 — Lovell Fuller; https://github.com/lovell/sharp
+- sharp@0.35.5: Apache-2.0 — Lovell Fuller; https://github.com/lovell/sharp
+- siginfo@2.0.0: ISC — Emil Bay; https://github.com/emilbayes/siginfo
+- simple-swizzle@0.2.4: MIT — Qix; https://github.com/qix-/node-simple-swizzle
+- source-map-js@1.3.0: BSD-3-Clause — Valentin 7rulnik Semirulnik; https://github.com/7rulnik/source-map-js
+- stackback@0.0.2: MIT — Roman Shtylman; https://github.com/shtylman/node-stackback
+- std-env@3.10.0: MIT — https://github.com/unjs/std-env
+- stoppable@1.1.0: MIT — https://github.com/hunterloftis/stoppable
+- strip-literal@3.1.0: MIT — Anthony Fu; https://github.com/antfu/strip-literal
+- supports-color@10.2.2: MIT — Sindre Sorhus; https://github.com/chalk/supports-color
+- tinybench@2.9.0: MIT — https://github.com/tinylibs/tinybench
+- tinyexec@0.3.2: MIT — James Garbutt; https://github.com/tinylibs/tinyexec
+- tinyglobby@0.2.17: MIT — Superchupu; https://github.com/SuperchupuDev/tinyglobby
+- tinypool@1.1.1: MIT — https://github.com/tinylibs/tinypool
+- tinyrainbow@2.0.0: MIT — https://github.com/tinylibs/tinyrainbow
+- tinyspy@3.0.2: MIT — https://github.com/tinylibs/tinyspy
+- typescript@5.9.3: Apache-2.0 — Microsoft Corp.; https://github.com/microsoft/TypeScript
+- ufo@1.6.4: MIT — https://github.com/unjs/ufo
+- undici-types@8.9.0: MIT — https://github.com/nodejs/undici
+- undici@7.30.5: MIT — https://github.com/nodejs/undici
+- undici@8.13.1: MIT — https://github.com/nodejs/undici
+- unenv@2.0.0-rc.21: MIT — https://github.com/unjs/unenv
+- unenv@2.0.0-rc.24: MIT — https://github.com/unjs/unenv
+- vite-node@3.1.4: MIT — Anthony Fu; https://github.com/vitest-dev/vitest
+- vite@6.4.6: MIT — Evan You; https://github.com/vitejs/vite
+- vitest@3.1.4: MIT — Anthony Fu; https://github.com/vitest-dev/vitest
+- why-is-node-running@2.3.0: MIT — Mathias Buus; https://github.com/mafintosh/why-is-node-running
+- workerd@1.20250906.0: Apache-2.0 — https://github.com/cloudflare/workerd
+- workerd@1.20261217.1: Apache-2.0 — https://github.com/cloudflare/workerd
+- wrangler@4.177.0: MIT OR Apache-2.0 — wrangler@cloudflare.com; https://github.com/cloudflare/workers-sdk
+- wrangler@4.35.0: MIT OR Apache-2.0 — wrangler@cloudflare.com; https://github.com/cloudflare/workers-sdk
+- ws@8.18.0: MIT — Einar Otto Stangvik; https://github.com/websockets/ws
+- ws@8.23.1: MIT — Einar Otto Stangvik; https://github.com/websockets/ws
+- youch-core@0.3.3: MIT — Harminder Virk; https://github.com/poppinss/youch-core
+- youch@4.1.0-beta.10: MIT — Harminder Virk; https://github.com/poppinss/youch
+- zod@3.22.3: MIT — Colin McDonnell; https://github.com/colinhacks/zod
+- zod@3.25.76: MIT — Colin McDonnell; https://github.com/colinhacks/zod
+- zod@4.6.6: MIT — Colin McDonnell; https://github.com/colinhacks/zod
+
+Packages listed: 134.
+Generated with license-checker from the installed dependency tree. No license was inferred by hand.
+

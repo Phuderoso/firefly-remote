@@ -327,6 +327,33 @@ export class AccountDO extends DurableObject<Env> {
         return await this.runTool(profile, toolName, args);
       }
 
+
+      case "pitrCurrentBookmark": {
+        try {
+          return { bookmark: await this.ctx.storage.getCurrentBookmark() };
+        } catch (err) {
+          return { error: "pitr_unavailable", detail: err instanceof Error ? err.message : "unknown" };
+        }
+      }
+
+      case "pitrBookmarkForTime": {
+        try {
+          return { bookmark: await this.ctx.storage.getBookmarkForTime(Number(b.time)) };
+        } catch (err) {
+          return { error: "pitr_unavailable", detail: err instanceof Error ? err.message : "unknown" };
+        }
+      }
+
+      case "pitrRestore": {
+        try {
+          const undo = await this.ctx.storage.onNextSessionRestoreBookmark(String(b.bookmark ?? ""));
+          this.ctx.abort("pitr restore");
+          return { ok: true, undo_bookmark: undo };
+        } catch (err) {
+          return { ok: false, error: "pitr_unavailable", detail: err instanceof Error ? err.message : "unknown" };
+        }
+      }
+
       default:
         throw new Error("unknown_account_action:" + action);
     }

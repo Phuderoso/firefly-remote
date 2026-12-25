@@ -12,7 +12,7 @@ import { hmacSha256Utf8Hex, randomTokenHex, sha256Hex, timingSafeEqual, utcDaySt
 
 // Rate-limit buckets keyed by client IP. The IP is replaced by HMAC-SHA256(secret, ip)
 // before it is written, so the raw IP address is never stored.
-const IP_BUCKET_PREFIXES = ["reg_ip:", "login_ip:", "tok_ip:", "mcp_ip:", "rev_ip:"];
+const IP_BUCKET_PREFIXES = ["reg_ip:", "login_ip:", "tok_ip:", "mcp_ip:", "rev_ip:", "admin_ip:"];
 const IP_PSEUDONYM_RE = /^[0-9a-f]{64}$/;
 // Hard cap on any rate-limit window: no counter row can outlive this.
 export const RATE_LIMIT_MAX_WINDOW_MS = 2 * 60 * 60 * 1000;
@@ -1122,6 +1122,41 @@ export class GlobalCoordinatorDO extends DurableObject<Env> {
           },
           alarm: await this.ctx.storage.getAlarm(),
         };
+      }
+
+      case "listAccountIds": {
+        const ids = sql
+          .exec<{ account_id: string }>("SELECT account_id FROM accounts")
+          .toArray()
+          .map((row) => row.account_id);
+        return { account_ids: ids };
+      }
+
+
+      case "pitrCurrentBookmark": {
+        try {
+          return { bookmark: await this.ctx.storage.getCurrentBookmark() };
+        } catch (err) {
+          return { error: "pitr_unavailable", detail: err instanceof Error ? err.message : "unknown" };
+        }
+      }
+
+      case "pitrBookmarkForTime": {
+        try {
+          return { bookmark: await this.ctx.storage.getBookmarkForTime(Number(b.time)) };
+        } catch (err) {
+          return { error: "pitr_unavailable", detail: err instanceof Error ? err.message : "unknown" };
+        }
+      }
+
+      case "pitrRestore": {
+        try {
+          const undo = await this.ctx.storage.onNextSessionRestoreBookmark(String(b.bookmark ?? ""));
+          this.ctx.abort("pitr restore");
+          return { ok: true, undo_bookmark: undo };
+        } catch (err) {
+          return { ok: false, error: "pitr_unavailable", detail: err instanceof Error ? err.message : "unknown" };
+        }
       }
 
       default:
