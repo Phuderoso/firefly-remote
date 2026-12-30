@@ -2,6 +2,8 @@
 
 These routes let the operator act on abuse reports. They are not part of the MCP tools and are not linked from any page.
 
+Backup bookmarks, confirmed restore, and the dedicated restore-drill account are documented in [BACKUP-RESTORE.md](BACKUP-RESTORE.md).
+
 ## Authentication
 
 Send the admin secret in the `X-Admin-Secret` header.

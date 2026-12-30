@@ -346,7 +346,12 @@ export class AccountDO extends DurableObject<Env> {
 
       case "pitrRestore": {
         try {
-          const undo = await this.ctx.storage.onNextSessionRestoreBookmark(String(b.bookmark ?? ""));
+          // Capture "now" before scheduling the restore. ctx.abort() restarts the
+          // object so the restore applies, and that abort usually prevents this
+          // handler from returning. The Worker treats the abort as success and
+          // uses the bookmark captured before this call as the undo handle.
+          const undo = await this.ctx.storage.getCurrentBookmark();
+          await this.ctx.storage.onNextSessionRestoreBookmark(String(b.bookmark ?? ""));
           this.ctx.abort("pitr restore");
           return { ok: true, undo_bookmark: undo };
         } catch (err) {

@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { SELF, env } from "cloudflare:test";
-import { SECURITY_TXT } from "../src/launch-status";
+import { runMonitor, SECURITY_TXT } from "../src/launch-status";
+import type { Env } from "../src/types";
 
 const ORIGIN = "https://remote.firefly-nexus.limeprime.online";
 
@@ -73,6 +74,200 @@ describe("launch status, security.txt, monitor and backup", () => {
       scheduled: (c: unknown, e: unknown, ctx: unknown) => Promise<void>;
     };
     await worker.scheduled({}, env, {});
+  });
+
+  it("requires restore confirmation and rejects unknown account IDs", async () => {
+    const secret = (env as unknown as { ADMIN_PROVISION_SECRET?: string }).ADMIN_PROVISION_SECRET || "";
+    const headers = { "X-Admin-Secret": secret, "Content-Type": "application/json" };
+
+    const noConfirm = await SELF.fetch(ORIGIN + "/admin/restore", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ target: "coordinator", bookmark: "bookmark-1" }),
+    });
+    expect(noConfirm.status).toBe(400);
+    expect(((await noConfirm.json()) as { error: string }).error).toBe("confirmation_required");
+
+    const unknown = await SELF.fetch(ORIGIN + "/admin/restore", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        target: "account",
+        account_id: "acct_does_not_exist",
+        bookmark: "bookmark-1",
+        confirm: "restore",
+      }),
+    });
+    expect(unknown.status).toBe(404);
+    expect(((await unknown.json()) as { error: string }).error).toBe("account_not_found");
+  });
+
+  it("creates and deletes a restore-drill account that is not a reviewer", async () => {
+    const secret = (env as unknown as { ADMIN_PROVISION_SECRET?: string }).ADMIN_PROVISION_SECRET || "";
+    const headers = { "X-Admin-Secret": secret, "Content-Type": "application/json" };
+
+    const created = await SELF.fetch(ORIGIN + "/admin/restore-test-account", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ mint_token: true }),
+    });
+    expect(created.status).toBe(200);
+    const body = (await created.json()) as {
+      account_id: string;
+      handle: string;
+      is_reviewer: boolean;
+      token: string;
+    };
+    expect(body.account_id).toBe("acct_restore_drill");
+    expect(body.handle).toBe("restore-drill");
+    expect(body.is_reviewer).toBe(false);
+    expect(body.token.length).toBeGreaterThan(20);
+
+    const coord = env.COORDINATOR.get(env.COORDINATOR.idFromName("global"));
+    const statsResp = await coord.fetch("https://do/rpc/debugStorageStats", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    });
+    const stats = (await statsResp.json()) as {
+      accounts: Array<{ account_id: string; handle: string; is_reviewer: number; is_test: number }>;
+    };
+    const row = stats.accounts.find((a) => a.account_id === "acct_restore_drill");
+    expect(row?.handle).toBe("restore-drill");
+    expect(row?.is_reviewer).toBe(0);
+    expect(row?.is_test).toBe(1);
+    expect(stats.accounts.some((a) => a.handle === "reviewer-a" && a.account_id === "acct_restore_drill")).toBe(false);
+
+    const mcp = await SELF.fetch(ORIGIN + "/mcp", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer " + body.token,
+        "CF-Connecting-IP": "203.0.113.90",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "update_profile", arguments: { role: "restore-drill-before" } },
+      }),
+    });
+    expect(mcp.status).toBe(200);
+
+    const confirmedRestore = await SELF.fetch(ORIGIN + "/admin/restore", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        target: "account",
+        account_id: "acct_restore_drill",
+        bookmark: "bookmark-1",
+        confirm: true,
+      }),
+    });
+    // Local workerd has no PITR history; the route still authenticates, confirms, and resolves the ID.
+    expect([200, 501]).toContain(confirmedRestore.status);
+
+    const deleted = await SELF.fetch(ORIGIN + "/admin/restore-test-account/delete", {
+      method: "POST",
+      headers,
+      body: "{}",
+    });
+    expect(deleted.status).toBe(200);
+    const after = await coord.fetch("https://do/rpc/adminResolveAccount", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ account_id: "acct_restore_drill" }),
+    });
+    expect(((await after.json()) as { found: boolean }).found).toBe(false);
+  });
+
+  it("stores monitor state in the coordinator and retries after a failed alert send", async () => {
+    const coord = env.COORDINATOR.get(env.COORDINATOR.idFromName("global"));
+    await coord.fetch("https://do/rpc/setMonitorState", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ status: "ok" }),
+    });
+
+    const sent: string[] = [];
+    const okEnv = {
+      ...(env as unknown as Env),
+      ALERT_EMAIL_TO: "alerts@example.invalid",
+      ALERT_MAIL: {
+        send: async (message: unknown) => {
+          sent.push(String((message as { subject?: string }).subject ?? ""));
+        },
+      },
+    } as Env;
+    const first = await runMonitor(okEnv);
+    expect(first.status).toBe("ok");
+    const storedOk = await coord.fetch("https://do/rpc/getMonitorState", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    });
+    expect(((await storedOk.json()) as { status: string }).status).toBe("ok");
+
+    const failingEnv = {
+      ...(env as unknown as Env),
+      ALERT_EMAIL_TO: "alerts@example.invalid",
+      ALERT_MAIL: {
+        send: async () => {
+          throw new Error("send failed");
+        },
+      },
+      COORDINATOR: {
+        idFromName: (name: string) => env.COORDINATOR.idFromName(name),
+        get: (id: DurableObjectId) => {
+          const stub = env.COORDINATOR.get(id);
+          return {
+            fetch: (input: RequestInfo | URL, init?: RequestInit) => {
+              const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+              if (url.includes("/rpc/getUsage")) {
+                return Promise.resolve(new Response("down", { status: 500 }));
+              }
+              return stub.fetch(input as RequestInfo, init);
+            },
+          };
+        },
+      },
+    } as unknown as Env;
+
+    const failed = await runMonitor(failingEnv);
+    expect(failed.status).toBe("degraded");
+    expect(failed.alerted).toBe(false);
+    const stillOk = await coord.fetch("https://do/rpc/getMonitorState", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    });
+    expect(((await stillOk.json()) as { status: string }).status).toBe("ok");
+
+    const recoveredSend: string[] = [];
+    const retryEnv = {
+      ...failingEnv,
+      ALERT_MAIL: {
+        send: async (message: unknown) => {
+          recoveredSend.push(String((message as { subject?: string }).subject ?? ""));
+        },
+      },
+    } as Env;
+    const retried = await runMonitor(retryEnv);
+    expect(retried.status).toBe("degraded");
+    expect(retried.alerted).toBe(true);
+    expect(recoveredSend.some((s) => s.includes("degraded"))).toBe(true);
+    const storedDegraded = await coord.fetch("https://do/rpc/getMonitorState", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    });
+    expect(((await storedDegraded.json()) as { status: string }).status).toBe("degraded");
+
+    await coord.fetch("https://do/rpc/setMonitorState", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ status: "ok" }),
+    });
   });
 });
 

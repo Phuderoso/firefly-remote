@@ -121,6 +121,16 @@ export class GlobalCoordinatorDO extends DurableObject<Env> {
     if (!cols.includes("suspended_at")) {
       sql.exec(`ALTER TABLE accounts ADD COLUMN suspended_at INTEGER`);
     }
+    if (!cols.includes("is_test")) {
+      sql.exec(`ALTER TABLE accounts ADD COLUMN is_test INTEGER NOT NULL DEFAULT 0`);
+    }
+    sql.exec(`
+      CREATE TABLE IF NOT EXISTS monitor_state (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        status TEXT NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+    `);
     this.initialized = true;
   }
 
@@ -165,7 +175,7 @@ export class GlobalCoordinatorDO extends DurableObject<Env> {
       )
       .one();
     const acctCount = sql
-      .exec<{ c: number }>(`SELECT COUNT(*) AS c FROM accounts WHERE is_reviewer = 0`)
+      .exec<{ c: number }>(`SELECT COUNT(*) AS c FROM accounts WHERE is_reviewer = 0 AND is_test = 0`)
       .one().c;
 
     const threshold = this.getCbThreshold();
@@ -363,7 +373,7 @@ export class GlobalCoordinatorDO extends DurableObject<Env> {
           )
           .toArray();
         const acctCount = sql
-          .exec<{ c: number }>(`SELECT COUNT(*) AS c FROM accounts WHERE is_reviewer = 0`)
+          .exec<{ c: number }>(`SELECT COUNT(*) AS c FROM accounts WHERE is_reviewer = 0 AND is_test = 0`)
           .one().c;
         const requests = rows[0]?.requests ?? 0;
         const writes = rows[0]?.writes ?? 0;
@@ -1100,8 +1110,8 @@ export class GlobalCoordinatorDO extends DurableObject<Env> {
       // Test-only / inspection helper: verify no plaintext tokens exist in storage
       case "debugStorageStats": {
         const tokens = sql.exec<{ token_hash: string }>(`SELECT token_hash FROM tokens`).toArray();
-        const accounts = sql.exec<{ account_id: string; handle: string; is_reviewer: number }>(
-          `SELECT account_id, handle, is_reviewer FROM accounts`,
+        const accounts = sql.exec<{ account_id: string; handle: string; is_reviewer: number; is_test: number }>(
+          `SELECT account_id, handle, is_reviewer, is_test FROM accounts`,
         ).toArray();
         const clients = sql.exec<{ c: number }>(`SELECT COUNT(*) AS c FROM oauth_clients`).one().c;
         const rateLimits = sql
@@ -1132,6 +1142,63 @@ export class GlobalCoordinatorDO extends DurableObject<Env> {
         return { account_ids: ids };
       }
 
+      case "getMonitorState": {
+        const rows = sql
+          .exec<{ status: string }>(`SELECT status FROM monitor_state WHERE id = 1`)
+          .toArray();
+        return { status: rows[0]?.status ?? "ok" };
+      }
+
+      case "setMonitorState": {
+        const status = String(b.status ?? "");
+        if (status !== "ok" && status !== "degraded") {
+          return { ok: false, error: "invalid_status" };
+        }
+        sql.exec(
+          `INSERT INTO monitor_state (id, status, updated_at) VALUES (1, ?, ?)
+           ON CONFLICT(id) DO UPDATE SET status = excluded.status, updated_at = excluded.updated_at`,
+          status,
+          now,
+        );
+        return { ok: true, status };
+      }
+
+      case "provisionRestoreTestAccount": {
+        const accountId = String(b.accountId);
+        const handle = String(b.handle);
+        const emailHash = String(b.emailHash);
+        if (accountId !== "acct_restore_drill" || handle !== "restore-drill") {
+          return { ok: false, error: "invalid_restore_test_account" };
+        }
+        const conflict = sql
+          .exec<{ account_id: string }>(
+            `SELECT account_id FROM accounts WHERE (handle = ? OR email_hash = ?) AND account_id != ?`,
+            handle,
+            emailHash,
+            accountId,
+          )
+          .toArray();
+        if (conflict.length > 0) {
+          return { ok: false, error: "restore_test_account_conflict" };
+        }
+        sql.exec(
+          `INSERT INTO accounts (account_id, email_hash, handle, is_reviewer, is_test, created_at)
+           VALUES (?, ?, ?, 0, 1, ?)
+           ON CONFLICT(account_id) DO UPDATE SET
+             handle = excluded.handle,
+             email_hash = excluded.email_hash,
+             is_reviewer = 0,
+             is_test = 1,
+             reviewer_cred_hash = NULL`,
+          accountId,
+          emailHash,
+          handle,
+          now,
+        );
+        this.bumpUsage(0, 1);
+        return { ok: true, accountId, handle };
+      }
+
 
       case "pitrCurrentBookmark": {
         try {
@@ -1151,7 +1218,12 @@ export class GlobalCoordinatorDO extends DurableObject<Env> {
 
       case "pitrRestore": {
         try {
-          const undo = await this.ctx.storage.onNextSessionRestoreBookmark(String(b.bookmark ?? ""));
+          // Capture "now" before scheduling the restore. ctx.abort() restarts the
+          // object so the restore applies, and that abort usually prevents this
+          // handler from returning. The Worker treats the abort as success and
+          // uses the bookmark captured before this call as the undo handle.
+          const undo = await this.ctx.storage.getCurrentBookmark();
+          await this.ctx.storage.onNextSessionRestoreBookmark(String(b.bookmark ?? ""));
           this.ctx.abort("pitr restore");
           return { ok: true, undo_bookmark: undo };
         } catch (err) {

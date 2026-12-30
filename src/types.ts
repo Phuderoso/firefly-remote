@@ -13,6 +13,7 @@ export interface Env {
   ADMIN_SECRET?: string;
   /** Secret used to HMAC client IPs before they are stored in rate_limits. */
   RATE_LIMIT_IP_HMAC_KEY?: string;
+  /** Destination for operator alerts. Set with `wrangler secret put ALERT_EMAIL_TO`. */
   ALERT_EMAIL_TO?: string;
   ALERT_MAIL?: { send(message: unknown): Promise<void> };
 }
