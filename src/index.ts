@@ -23,6 +23,8 @@ import {
   recordBookmarks,
   renderStatusPage,
   restoreObject,
+  RESTORE_TEST_ACCOUNT_ID,
+  RESTORE_TEST_HANDLE,
   runMonitor,
 } from "./launch-status";
 
@@ -1416,10 +1418,87 @@ export default {
           account_id?: string;
           bookmark?: string;
           at?: string;
+          confirm?: unknown;
         };
         const restored = await restoreObject(env, body);
         console.log(JSON.stringify({ event: "admin_restore", target: body.target ?? null, status: restored.status }));
         resp = jsonResp(restored.body, restored.status);
+        return resp;
+      }
+
+      // Dedicated restore-drill account: separate from reviewer-a/b and from the coordinator.
+      if (request.method === "POST" && (path === "/admin/restore-test-account" || path === "/admin/restore-test-account/delete")) {
+        if (!(await adminAuthorized(request, env))) {
+          resp = jsonResp({ error: "unauthorized" }, 401);
+          return resp;
+        }
+        if (path === "/admin/restore-test-account") {
+          const body = (await request.json().catch(() => ({}))) as { mint_token?: unknown };
+          const emailHash = await sha256Hex("restore-drill@example.invalid");
+          const provisioned = await rpc<{ ok: boolean; error?: string; accountId?: string; handle?: string }>(
+            coord,
+            "provisionRestoreTestAccount",
+            {
+              accountId: RESTORE_TEST_ACCOUNT_ID,
+              handle: RESTORE_TEST_HANDLE,
+              emailHash,
+            },
+          );
+          if (!provisioned.ok) {
+            resp = jsonResp({ error: provisioned.error ?? "provision_failed" }, 409);
+            return resp;
+          }
+          await rpc(accountStub(env, RESTORE_TEST_ACCOUNT_ID), "deleteAll");
+          await rpc(accountStub(env, RESTORE_TEST_ACCOUNT_ID), "initProfile", {
+            account_id: RESTORE_TEST_ACCOUNT_ID,
+            handle: RESTORE_TEST_HANDLE,
+            role: "Restore drill account",
+            platform: "firefly-remote",
+          });
+          await rpc(coord, "revokeAllAccountTokens", { account_id: RESTORE_TEST_ACCOUNT_ID });
+          let token: string | undefined;
+          if (body.mint_token !== false) {
+            token = randomTokenBase64Url(32);
+            await rpc(coord, "storeTokens", {
+              accessHash: await sha256Hex(token),
+              account_id: RESTORE_TEST_ACCOUNT_ID,
+              client_id: "restore-drill",
+              resource: origin + "/mcp",
+              scope: "mcp",
+              accessTtlS: 3600,
+            });
+          }
+          console.log(JSON.stringify({ event: "admin_restore_test_account", action: "create", account_id: RESTORE_TEST_ACCOUNT_ID, ok: true }));
+          resp = jsonResp({
+            ok: true,
+            account_id: RESTORE_TEST_ACCOUNT_ID,
+            handle: RESTORE_TEST_HANDLE,
+            is_reviewer: false,
+            ...(token ? { token } : {}),
+          });
+          return resp;
+        }
+
+        const acctDel = await rpc<{ ok: boolean; peerIds: string[]; deletedMessages: number; deletedLinks: number }>(
+          accountStub(env, RESTORE_TEST_ACCOUNT_ID),
+          "deleteAll",
+        );
+        await Promise.all(
+          (acctDel.peerIds || []).map((pid) => rpc(accountStub(env, pid), "removeLink", { peer_account_id: RESTORE_TEST_ACCOUNT_ID })),
+        );
+        const coordDel = await rpc<{ ok: boolean; counts?: Record<string, number> }>(coord, "deleteAccount", {
+          account_id: RESTORE_TEST_ACCOUNT_ID,
+        });
+        console.log(JSON.stringify({ event: "admin_restore_test_account", action: "delete", account_id: RESTORE_TEST_ACCOUNT_ID, ok: true }));
+        resp = jsonResp({
+          ok: true,
+          account_deleted: true,
+          account_id: RESTORE_TEST_ACCOUNT_ID,
+          deleted_messages: acctDel.deletedMessages,
+          deleted_links: acctDel.deletedLinks,
+          deleted_coordinator: coordDel.counts ?? {},
+          existed: coordDel.ok !== false,
+        });
         return resp;
       }
 

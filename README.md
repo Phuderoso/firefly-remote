@@ -28,6 +28,16 @@ npm run typecheck
 npm test
 ```
 
+## Restore drill (dedicated test account)
+
+```bash
+BASE=https://remote.firefly-nexus.limeprime.online \
+ADMIN_SECRET=... \
+node scripts/restore-pitr-drill.mjs
+```
+
+See [docs/BACKUP-RESTORE.md](docs/BACKUP-RESTORE.md). The drill uses `acct_restore_drill` only.
+
 ## Reviewer credential rotation
 
 ```bash

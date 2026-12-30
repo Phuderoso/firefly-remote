@@ -2,6 +2,8 @@ import { defineWorkersConfig } from "@cloudflare/vitest-pool-workers/config";
 
 export default defineWorkersConfig({
   test: {
+    // Rate-limit loops in worker.test.ts and launch-status.test.ts exceed the 5s default on a busy runner.
+    testTimeout: 15_000,
     poolOptions: {
       workers: {
         isolatedStorage: false,

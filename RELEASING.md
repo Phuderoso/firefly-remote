@@ -21,6 +21,8 @@ curl -sS https://remote.firefly-nexus.limeprime.online/health
 curl -sS -o /dev/null -w '%{http_code}\n' https://remote.firefly-nexus.limeprime.online/status
 ```
 
+Alert email needs the `ALERT_MAIL` binding from `wrangler.toml` and the secret `ALERT_EMAIL_TO`. See [docs/MONITORING.md](docs/MONITORING.md). After deploy, run the dedicated restore drill in [docs/BACKUP-RESTORE.md](docs/BACKUP-RESTORE.md) if you need to confirm production PITR. Do not restore reviewer accounts or the coordinator for that check.
+
 `/health` returns HTTP 200 and `"status": "ok"` when the coordinator storage answers.
 
 ## Rollback

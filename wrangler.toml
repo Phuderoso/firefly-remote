@@ -31,6 +31,11 @@ new_sqlite_classes = ["GlobalCoordinatorDO", "AccountDO"]
 [observability]
 enabled = true
 
+# Outbound alert mail. Destination is the Worker secret ALERT_EMAIL_TO
+# (`wrangler secret put ALERT_EMAIL_TO`), not a plaintext var. See docs/MONITORING.md.
+[[send_email]]
+name = "ALERT_MAIL"
+
 # Uptime monitor: checks coordinator storage every 15 minutes (see docs/MONITORING.md).
 [triggers]
 crons = ["*/15 * * * *"]

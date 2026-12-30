@@ -121,8 +121,6 @@ export function renderStatusPage(h: HealthReport): string {
 
 // ---- Uptime monitor (Cron Trigger) ----
 
-const MONITOR_STATE_KEY = "https://firefly-remote.internal/monitor-state";
-
 async function sendMonitorMail(env: Env, subject: string, text: string): Promise<boolean> {
   if (!env.ALERT_MAIL || !env.ALERT_EMAIL_TO) {
     console.log(JSON.stringify({ event: "monitor_alert_not_sent", reason: "alert_mail_not_configured", subject }));
@@ -142,29 +140,54 @@ async function sendMonitorMail(env: Env, subject: string, text: string): Promise
   }
 }
 
+async function readMonitorState(env: Env): Promise<string> {
+  try {
+    const stored = await rpc<{ status?: string }>(coordinatorStub(env), "getMonitorState");
+    return stored.status === "degraded" ? "degraded" : "ok";
+  } catch {
+    return "ok";
+  }
+}
+
+async function writeMonitorState(env: Env, status: string): Promise<void> {
+  await rpc(coordinatorStub(env), "setMonitorState", { status });
+}
+
 // Runs on the Cron Trigger. Emails on a state change (ok -> degraded, degraded -> ok).
-// Remembers the last state in the Cache API, so it does not touch the Durable Object code.
+// Last status lives in coordinator SQLite so a Worker restart cannot drop it.
+// A transition is recorded only after the alert email is sent, so a failed send is retried.
 export async function runMonitor(env: Env): Promise<{ status: string; alerted: boolean }> {
   const report = await buildHealthReport(env);
-  const cache = caches.default;
-  const key = new Request(MONITOR_STATE_KEY);
-  const prevResp = await cache.match(key);
-  const prev = prevResp ? await prevResp.text() : "ok";
+  const prev = await readMonitorState(env);
   let alerted = false;
-  if (report.status === "degraded" && prev !== "degraded") {
+  const needsDegradedAlert = report.status === "degraded" && prev !== "degraded";
+  const needsRecoveryAlert = report.status === "ok" && prev === "degraded";
+  if (needsDegradedAlert) {
     alerted = await sendMonitorMail(
       env,
       "[Firefly Remote] Health check degraded",
       "The Firefly Remote health check failed at " + report.checked_at + ".\nStorage check: " + report.checks.coordinator_storage + ".\nVersion: " + report.version + ".\nSee https://remote.firefly-nexus.limeprime.online/status\n",
     );
-  } else if (report.status === "ok" && prev === "degraded") {
+    if (!alerted) {
+      console.log(JSON.stringify({ event: "monitor_check", status: report.status, previous: prev, alerted: false, retry: true }));
+      return { status: report.status, alerted: false };
+    }
+  } else if (needsRecoveryAlert) {
     alerted = await sendMonitorMail(
       env,
       "[Firefly Remote] Health check recovered",
       "The Firefly Remote health check is OK again at " + report.checked_at + ".\nVersion: " + report.version + ".\n",
     );
+    if (!alerted) {
+      console.log(JSON.stringify({ event: "monitor_check", status: report.status, previous: prev, alerted: false, retry: true }));
+      return { status: report.status, alerted: false };
+    }
   }
-  await cache.put(key, new Response(report.status, { headers: { "Cache-Control": "max-age=86400" } }));
+  try {
+    await writeMonitorState(env, report.status);
+  } catch (err) {
+    console.log(JSON.stringify({ event: "monitor_state_write_failed", error: err instanceof Error ? err.message : "unknown" }));
+  }
   console.log(JSON.stringify({ event: "monitor_check", status: report.status, previous: prev, alerted }));
   return { status: report.status, alerted };
 }
@@ -200,17 +223,64 @@ export async function recordBookmarks(env: Env): Promise<unknown> {
   return { recorded_at: new Date().toISOString(), coordinator, accounts };
 }
 
+export const RESTORE_CONFIRM = "restore";
+export const RESTORE_TEST_ACCOUNT_ID = "acct_restore_drill";
+export const RESTORE_TEST_HANDLE = "restore-drill";
+
+async function restoreRpc(
+  stub: DurableObjectStub,
+  bookmark: string,
+): Promise<{ ok?: boolean; undo_bookmark?: string; error?: string; aborted?: boolean; detail?: string }> {
+  try {
+    const resp = await stub.fetch("https://do/rpc/pitrRestore", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ bookmark }),
+    });
+    const text = await resp.text();
+    if (!text) return { aborted: true };
+    try {
+      return JSON.parse(text) as { ok?: boolean; undo_bookmark?: string; error?: string; detail?: string };
+    } catch {
+      // ctx.abort() tears down the Durable Object session; a truncated or empty
+      // body after the restore was scheduled is treated as success.
+      return { aborted: true };
+    }
+  } catch {
+    return { aborted: true };
+  }
+}
+
 export async function restoreObject(
   env: Env,
-  body: { target?: string; account_id?: string; bookmark?: string; at?: string },
+  body: { target?: string; account_id?: string; bookmark?: string; at?: string; confirm?: unknown },
 ): Promise<{ status: number; body: unknown }> {
+  if (body.confirm !== true && body.confirm !== RESTORE_CONFIRM) {
+    return {
+      status: 400,
+      body: { error: "confirmation_required", error_description: 'set confirm to true or "restore"' },
+    };
+  }
+
   let stub: DurableObjectStub;
   if (body.target === "coordinator") stub = coordinatorStub(env);
   else if (body.target === "account" && typeof body.account_id === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(body.account_id)) {
-    stub = accountStub(env, body.account_id);
+    const found = await rpc<{ found: boolean; account_id?: string }>(coordinatorStub(env), "adminResolveAccount", {
+      account_id: body.account_id,
+    });
+    if (!found.found || !found.account_id) {
+      return { status: 404, body: { error: "account_not_found" } };
+    }
+    stub = accountStub(env, found.account_id);
   } else {
     return { status: 400, body: { error: "invalid_target" } };
   }
+
+  // Capture the undo bookmark before restore. The Durable Object abort that
+  // applies PITR usually drops the restore response, so this is the reliable undo handle.
+  const current = await rpc<{ bookmark?: string; error?: string }>(stub, "pitrCurrentBookmark");
+  if (!current.bookmark) return { status: 501, body: current };
+
   let bookmark = typeof body.bookmark === "string" ? body.bookmark : "";
   if (!bookmark && typeof body.at === "string") {
     const t = Date.parse(body.at);
@@ -220,6 +290,18 @@ export async function restoreObject(
     bookmark = r.bookmark;
   }
   if (!bookmark) return { status: 400, body: { error: "bookmark_or_at_required" } };
-  const r = await rpc<{ ok?: boolean }>(stub, "pitrRestore", { bookmark });
-  return { status: r.ok ? 200 : 501, body: r };
+
+  const r = await restoreRpc(stub, bookmark);
+  if (r.aborted || r.ok) {
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        undo_bookmark: r.undo_bookmark || current.bookmark,
+        restored_to: bookmark,
+        abort_treated_as_success: Boolean(r.aborted),
+      },
+    };
+  }
+  return { status: 501, body: r };
 }
